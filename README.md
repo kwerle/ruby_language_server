@@ -106,8 +106,8 @@ Notes:
 
 # Release instructions to self
 
-Images are published only by the [release workflow](.github/workflows/release.yml), when a
-`v*` tag is pushed for a commit on master. Never push `kwerle/ruby_language_server` from a
+Images and the gem are published only by the [release workflow](.github/workflows/release.yml),
+when a `v*` tag is pushed for a commit on master. Never push `kwerle/ruby_language_server` from a
 laptop: the VS Code client runs `:latest` on every start.
 
 * bump version in [version.rb](lib/ruby_language_server/version.rb) file and [Gemfile.lock](Gemfile.lock)
@@ -116,8 +116,12 @@ laptop: the VS Code client runs `:latest` on every start.
   (with `git config gitflow.prefix.versiontag v`, this tags master as `v0.9.8`)
 * `git push origin master develop v0.9.8`
 * CI checks the tag matches `version.rb`, builds and pushes `:latest` and `:0.9.8`
-  for amd64 and arm64, signs the image with cosign, and creates the GitHub release.
-* The gem is still released by hand: `make gem_release`
+  for amd64 and arm64, signs the image with cosign, pushes the gem to RubyGems, and creates
+  the GitHub release.
+* The gem is pushed with RubyGems [trusted publishing](https://guides.rubygems.org/trusted-publishing/),
+  so the repo holds no RubyGems key. On rubygems.org, ruby_language_server's trusted publisher is
+  repository `kwerle/ruby_language_server`, workflow `release.yml`, environment `release`.
+  `make gem_release` still works by hand if CI can't push.
 
 To verify a published image:
 

@@ -1,9 +1,11 @@
 name: Release
 
-# Publishes kwerle/ruby_language_server:latest and :<version>. The VS Code client runs
-# :latest on every start, so this workflow is the only way those tags get pushed.
-# It runs only for v* tags on master, and the Docker Hub token lives in the `release`
-# environment, which only v* tags can use.
+# Publishes kwerle/ruby_language_server:latest and :<version>, and the gem to RubyGems.
+# The VS Code client runs :latest on every start, so this workflow is the only way those
+# tags get pushed. It runs only for v* tags on master, and the Docker Hub token lives in
+# the `release` environment, which only v* tags can use. The gem is pushed with RubyGems
+# trusted publishing (OIDC), so there is no RubyGems key: rubygems.org trusts this
+# workflow file in the `release` environment.
 
 on:
   push:
@@ -77,6 +79,24 @@ jobs:
         env:
           DIGEST: ${{ steps.build.outputs.digest }}
         run: cosign sign --yes "kwerle/ruby_language_server@${DIGEST}"
+
+      - name: Set up Ruby
+        uses: ruby/setup-ruby@b3aaceaef7e0ee231b499e7b5f49c03fc1d32199 # v1.338.0
+        with:
+          ruby-version: '4.0'
+
+      - name: Get RubyGems credentials (trusted publishing)
+        uses: rubygems/configure-rubygems-credentials@dc5a8d8553e6ee01fc26761a49e99e733d17954a # v2.1.0
+
+      - name: Build and push the gem
+        run: |
+          # Skip a version RubyGems already has, so the workflow can be re-run.
+          if curl -sfo /dev/null "https://rubygems.org/api/v2/rubygems/ruby_language_server/versions/${VERSION}.json"; then
+            echo "ruby_language_server ${VERSION} is already on RubyGems"
+            exit 0
+          fi
+          gem build ruby_language_server.gemspec
+          gem push "ruby_language_server-${VERSION}.gem"
 
       - name: Create GitHub release
         uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3.0.4
