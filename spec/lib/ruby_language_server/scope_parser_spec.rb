@@ -292,9 +292,8 @@ describe RubyLanguageServer::ScopeParser do
     end
 
     describe 'forwarding parameters' do
-      before do
-        File.write('test.log', '')
-        @parser = RubyLanguageServer::ScopeParser.new(<<-RUBY)
+      let(:source) do
+        <<-RUBY
           module RecurringWithConcurrencyJobs
             def perform(...)
             end
@@ -303,15 +302,22 @@ describe RubyLanguageServer::ScopeParser do
       end
 
       it 'parses module and method scopes' do
-        mod = @parser.root_scope.children.first
+        mod = RubyLanguageServer::ScopeParser.new(source).root_scope.children.first
         refute_nil(mod)
         assert_equal('RecurringWithConcurrencyJobs', mod.name)
         assert_equal('perform', mod.children.first.name)
       end
 
       it 'does not log parsing exceptions' do
-        RubyLanguageServer.logger.instance_variable_get(:@logdev)&.dev&.flush
-        refute_match(/Exception in prism parsing/, File.read('test.log'))
+        # Its own logger, not test.log, which the project scans forked by other specs write to.
+        original_logger = RubyLanguageServer.logger
+        output = StringIO.new
+        RubyLanguageServer.logger = Logger.new(output)
+        RubyLanguageServer::ScopeParser.new(source)
+
+        refute_match(/Exception in prism parsing/, output.string)
+      ensure
+        RubyLanguageServer.logger = original_logger
       end
     end
   end
