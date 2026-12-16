@@ -1,5 +1,5 @@
 ![Build Status](https://github.com/kwerle/ruby_language_server/actions/workflows/test.yml/badge.svg)
-![Coverage](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/kwerle/ruby_language_server/copilot/add-test-coverage-badge/.github/badges/coverage.json)
+![Coverage](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/kwerle/ruby_language_server/develop/.github/badges/coverage.json)
 # Overview
 
 https://github.com/kwerle/ruby_language_server
@@ -17,6 +17,8 @@ Help welcome.
 * Definitions
 * Completions
 * Document symbols
+* Hover
+* Ruby core classes (String, Array, Hash, ...) in completion and hover, from the RBS core signatures
 * Please see the [FAQ_ROADMAP.md](./FAQ_ROADMAP.md)
 
 # Editor Integrations
@@ -76,23 +78,26 @@ You can debug this checkout's code with breakpoints, through a client in an Exte
 Development Host window. You need the [rdbg extension](https://marketplace.visualstudio.com/items?itemName=KoichiSasada.vscode-rdbg)
 and a checkout of [vscode_ruby_language_server](https://github.com/kwerle/vscode_ruby_language_server).
 
-1. In this repo's window, Run and Debug "Debug server". It runs `make debug_server`, which
-   starts the server in Docker with this checkout mounted (no image rebuild needed), LSP on
-   TCP port 7658 and rdbg on 12345, then attaches.
+1. Check out vscode_ruby_language_server next to this repo (`../vscode_ruby_language_server`).
 2. Set breakpoints in `lib/`.
-3. In the client repo's window, Run and Debug "Launch Client (debug server)". It opens a window
-   on this repo, and the client connects to port 7658 instead of starting a container.
-4. Open a Ruby file in that window.
+3. In this repo's window, Run and Debug "Debug server + client". It runs `make debug_server`,
+   which starts the server in Docker with this checkout mounted (no image rebuild needed), LSP
+   on TCP port 7658 and rdbg on 12345, and attaches the debugger. It also builds the client and
+   opens an Extension Development Host window on this repo whose client connects to port 7658.
+4. Open a Ruby file in that new window. Breakpoints hit once the client sends requests; until
+   then the server just waits for the connection.
 
 Notes:
 
 * The project the client opens must be the one mounted at `/project`. Both default to this
   repo; to use another, run `make debug_server PROJECT=/path/to/project` and open that folder.
-* The server accepts one connection per run and exits when it closes. After restarting the
-  client, start "Debug server" again.
+* The server accepts one connection per run and exits when it closes, so closing the client
+  window ends the session. Run "Debug server + client" again to start over.
 * The background scanner runs in a forked process, which isn't debugged
   (`RUBY_DEBUG_FORK_MODE=parent`).
 * Rebuild the image (`make image`) only after changing the Gemfile.
+* No Ruby is needed on the host. The rdbg extension checks `rdbg --version` even when attaching,
+  so "Debug server" sets `rdbgPath` to `bin/rdbg`, which runs rdbg in the debug container.
 
 # Similar
 
@@ -101,8 +106,8 @@ Notes:
 
 # Release instructions to self
 
-Images are published only by the [release workflow](.github/workflows/release.yml), when a
-`v*` tag is pushed for a commit on master. Never push `kwerle/ruby_language_server` from a
+The [release workflow](.github/workflows/release.yml) publishes the image and the gem when a
+`v*` tag is pushed for a commit on master. Images are published only there. Never push `kwerle/ruby_language_server` from a
 laptop: the VS Code client runs `:latest` on every start.
 
 * bump version in [version.rb](lib/ruby_language_server/version.rb) file and [Gemfile.lock](Gemfile.lock)
@@ -112,7 +117,13 @@ laptop: the VS Code client runs `:latest` on every start.
 * `git push origin master develop v0.9.8`
 * CI checks the tag matches `version.rb`, builds and pushes `:latest` and `:0.9.8`
   for amd64 and arm64, signs the image with cosign, and creates the GitHub release.
-* The gem is still released by hand: `make gem_release`
+  Then a separate job pushes the gem to RubyGems.
+* The gem is pushed with RubyGems [trusted publishing](https://guides.rubygems.org/trusted-publishing/),
+  so the repo holds no RubyGems key. On rubygems.org, ruby_language_server's trusted publisher is
+  repository `kwerle/ruby_language_server`, workflow `release.yml`, environment `release`.
+* If the gem push fails, use "Re-run failed jobs" on the workflow run, which doesn't rebuild the
+  image. Or push it by hand from the release's tag with `make gem_release`. The workflow skips a
+  version that is already on RubyGems, so the two don't conflict.
 
 To verify a published image:
 
