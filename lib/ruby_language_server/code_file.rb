@@ -15,8 +15,6 @@ module RubyLanguageServer
     end
     has_many :variables, class_name: 'RubyLanguageServer::ScopeData::Variable', dependent: :destroy
 
-    attr_accessor :diagnostics
-
     # True for a file from one of the project's gems (GemIndex), which the editor can't open.
     def gem_file?
       gem_name.present?
