@@ -12,7 +12,6 @@
 * Class and module completion always considers your project's classes, which Ruby core and gem names used to crowd out
 * When the receiver's type is unknown and several classes define the method (x.upcase), hover lists each one's signature instead of picking one
 * Completion no longer inserts optional keyword arguments or anonymous parameters into the snippet, and attr_writer methods take a value parameter
-* The gem is published to RubyGems with each release, by the release workflow
 * Hover shows the comment above a method defined with a modifier, like private def foo
 * The server works with prism 2 as well as prism 1
 * Diagnostics are always sent as an empty array, as LSP requires. They used to be true or null
