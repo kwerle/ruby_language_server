@@ -64,10 +64,6 @@ module RubyLanguageServer
       # @additional_gem_mutex = Mutex.new
     end
 
-    # def diagnostics_ready?
-    #   @additional_gem_mutex.synchronize { @additional_gems_installed }
-    # end
-
     # The prefix the background scan puts in front of each file's path relative to the
     # project root: the client's rootUri, or file:// + rootPath, with a trailing slash.
     def scan_root_uri

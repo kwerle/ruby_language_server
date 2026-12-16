@@ -15,6 +15,7 @@
 * The gem is published to RubyGems with each release, by the release workflow
 * Hover shows the comment above a method defined with a modifier, like private def foo
 * The server works with prism 2 as well as prism 1
+* Diagnostics are always sent as an empty array, as LSP requires. They used to be true or null
 
 #### 0.9.10 Tue Nov 24 23:52:32 PST 2026
 
