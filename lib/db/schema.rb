@@ -18,10 +18,10 @@ module Schema
           t.string  :superclass_name
           t.string  :path
           t.string  :class_type, null: false
-          t.text    :parameters      # JSON string of method parameters
+          t.text    :parameters      # JSON array of {name, type, default} hashes, in source order
           t.boolean :class_method, default: false # true for class methods (def self.method)
           t.text    :signature       # RBS overloads, one per line (core scopes only)
-          t.text    :documentation   # rdoc text (core scopes only)
+          t.text    :documentation   # rdoc text (core), or the comment above the definition
         end
 
         add_index :scopes, :name
@@ -47,9 +47,12 @@ module Schema
           t.text    :text
           t.float   :parsed_at          # Process::CLOCK_MONOTONIC seconds of the last parse
           t.integer :parsed_line_count  # lines in the text that was last parsed
+          t.string  :gem_name           # set for a file from one of the project's gems (GemIndex)
+          t.string  :gem_version
         end
 
         add_index :code_files, :uri
+        add_index :code_files, :gem_name
       end
     end
 

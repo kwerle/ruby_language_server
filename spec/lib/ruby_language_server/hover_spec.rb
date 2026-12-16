@@ -37,7 +37,7 @@ describe RubyLanguageServer::Hover do
   end
 
   it 'shows a method signature and where it is defined' do
-    assert_equal("```ruby\ndef add(item, count = …, *rest, key:, **options, &block)\n```\n\nIn `Shop::Cart`", hover(13, 6))
+    assert_equal("```ruby\ndef add(item, count = 1, *rest, key:, **options, &block)\n```\n\nIn `Shop::Cart`", hover(13, 6))
   end
 
   it 'marks class methods' do
@@ -62,5 +62,77 @@ describe RubyLanguageServer::Hover do
 
   it 'returns nil on a blank line' do
     assert_nil(project_manager.hover_at('hover_uri', OpenStruct.new(line: 11, character: 0)))
+  end
+
+  describe 'with a method in several classes and an unknown receiver' do
+    let(:source) do
+      <<~RUBY
+        class Dog
+          # Woof.
+          def speak(loud)
+          end
+        end
+
+        class Cat
+          def speak
+          end
+        end
+        pet.speak
+      RUBY
+    end
+
+    it 'lists each one, without documentation' do
+      assert_equal("```ruby\ndef speak(loud)\n```\n\nIn `Dog`\n\n```ruby\ndef speak\n```\n\nIn `Cat`", hover(10, 6))
+    end
+  end
+
+  describe 'with doc comments' do
+    let(:source) do
+      <<~RUBY
+        # frozen_string_literal: true
+
+        # A shopping cart.
+        class Cart
+          # Adds an item.
+          #
+          # Returns the cart.
+          def add(item, *, size: :medium)
+          end
+        end
+        cart = Cart.new
+        cart.add(1)
+      RUBY
+    end
+
+    it 'shows the comment above a method, with optional keywords and their defaults' do
+      assert_equal("```ruby\ndef add(item, *, size: :medium)\n```\n\nIn `Cart`\n\nAdds an item.\n\nReturns the cart.", hover(11, 6))
+    end
+
+    it 'shows the comment above a class, without the magic comment' do
+      assert_equal("```ruby\nclass Cart\n```\n\nA shopping cart.", hover(10, 8))
+    end
+  end
+
+  describe 'from a gem' do
+    before do
+      project_manager.index_file('file:///data/gems/tiny-0.1.0/lib/tiny.rb', "# A tiny class.\nclass Tiny\n  LIMIT = 3\nend\n", gem_name: 'tiny', gem_version: '0.1.0')
+    end
+
+    let(:source) { "Tiny\nTiny::LIMIT\n" }
+
+    it 'says which gem a class comes from, before its documentation' do
+      assert_equal("```ruby\nclass Tiny\n```\n\nFrom gem `tiny 0.1.0`\n\nA tiny class.", hover(0, 1))
+    end
+
+    it 'says which gem a constant comes from' do
+      assert_equal("```ruby\nLIMIT\n```\n\nDefined in `Tiny`, line 3\n\nFrom gem `tiny 0.1.0`", hover(1, 8))
+    end
+
+    it 'says nothing about gems for a project definition' do
+      project_manager.update_document_content('mine_uri', "class Mine\nend\nMine\n")
+      project_manager.tags_for_uri('mine_uri')
+      value = project_manager.hover_at('mine_uri', OpenStruct.new(line: 2, character: 1))&.dig(:contents, :value)
+      assert_equal("```ruby\nclass Mine\n```", value)
+    end
   end
 end

@@ -292,9 +292,8 @@ describe RubyLanguageServer::ScopeParser do
     end
 
     describe 'forwarding parameters' do
-      before do
-        File.write('test.log', '')
-        @parser = RubyLanguageServer::ScopeParser.new(<<-RUBY)
+      let(:source) do
+        <<-RUBY
           module RecurringWithConcurrencyJobs
             def perform(...)
             end
@@ -303,15 +302,22 @@ describe RubyLanguageServer::ScopeParser do
       end
 
       it 'parses module and method scopes' do
-        mod = @parser.root_scope.children.first
+        mod = RubyLanguageServer::ScopeParser.new(source).root_scope.children.first
         refute_nil(mod)
         assert_equal('RecurringWithConcurrencyJobs', mod.name)
         assert_equal('perform', mod.children.first.name)
       end
 
       it 'does not log parsing exceptions' do
-        RubyLanguageServer.logger.instance_variable_get(:@logdev)&.dev&.flush
-        refute_match(/Exception in prism parsing/, File.read('test.log'))
+        # Its own logger, not test.log, which the project scans forked by other specs write to.
+        original_logger = RubyLanguageServer.logger
+        output = StringIO.new
+        RubyLanguageServer.logger = Logger.new(output)
+        RubyLanguageServer::ScopeParser.new(source)
+
+        refute_match(/Exception in prism parsing/, output.string)
+      ensure
+        RubyLanguageServer.logger = original_logger
       end
     end
   end
@@ -338,6 +344,154 @@ describe RubyLanguageServer::ScopeParser do
       class_methods = RubyLanguageServer::ScopeData::Scope.method_scopes.to_h { |scope| [scope.name, scope.class_method] }
 
       assert_equal({ 'make' => true, 'instance_method' => false, 'not_ours' => false, 'regular' => false }, class_methods)
+    end
+  end
+
+  describe 'method parameters' do
+    def parameters_of(source)
+      RubyLanguageServer::ScopeParser.new(source).root_scope.self_and_descendants.find { |scope| scope.name == 'f' }.parsed_parameters
+    end
+
+    it 'keeps every kind in source order, with defaults' do
+      parameters = parameters_of("def f(a, (b, c), d = 1, *r, e, f:, g: {x: 1}, **o, &blk)\nend\n")
+      assert_equal(
+        [
+          {'name' => 'a', 'type' => 'required'},
+          {'name' => '(b, c)', 'type' => 'required'},
+          {'name' => 'd', 'type' => 'optional', 'default' => '1'},
+          {'name' => '*r', 'type' => 'rest'},
+          {'name' => 'e', 'type' => 'required'},
+          {'name' => 'f:', 'type' => 'keyword'},
+          {'name' => 'g:', 'type' => 'optional_keyword', 'default' => '{x: 1}'},
+          {'name' => '**o', 'type' => 'keyword_rest'},
+          {'name' => '&blk', 'type' => 'block'}
+        ],
+        parameters
+      )
+    end
+
+    it 'keeps anonymous parameters' do
+      assert_equal(%w[* ** &], parameters_of("def f(*, **, &)\nend\n").map { |parameter| parameter['name'] })
+    end
+
+    it 'keeps ...' do
+      assert_equal([{'name' => '...', 'type' => 'forwarding'}], parameters_of("def f(...)\nend\n"))
+    end
+
+    it 'keeps **nil' do
+      assert_equal([{'name' => '**nil', 'type' => 'no_keyword'}], parameters_of("def f(**nil)\nend\n"))
+    end
+
+    it 'shortens long defaults to one line' do
+      default = parameters_of("def f(a = [\n  'one', 'two', 'three', 'four', 'five'\n])\nend\n").first['default']
+      assert_equal(30, default.length)
+      assert(default.start_with?("[ 'one', 'two'"))
+      assert(default.end_with?('…'))
+    end
+
+    it 'adds parameters after the rest parameter as variables' do
+      RubyLanguageServer::ScopeParser.new("def f(*a, b)\nend\n")
+      assert_includes(RubyLanguageServer::ScopeData::Variable.pluck(:name), 'b')
+    end
+  end
+
+  describe 'documentation' do
+    def documentation_of(source, name)
+      RubyLanguageServer::ScopeParser.new(source)
+      RubyLanguageServer::ScopeData::Scope.find_by(name:).documentation
+    end
+
+    it 'stores the comment block directly above a method' do
+      assert_equal("Does a thing.\n\nReally.", documentation_of("class Foo\n  # Does a thing.\n  #\n  # Really.\n  def bar\n  end\nend\n", 'bar'))
+    end
+
+    it 'ignores a comment separated by a blank line' do
+      assert_nil(documentation_of("# Unrelated.\n\ndef bar\nend\n", 'bar'))
+    end
+
+    it 'leaves out magic comments and rubocop directives' do
+      assert_nil(documentation_of("# frozen_string_literal: true\n# rubocop:disable Style/Foo\nmodule Foo\nend\n", 'Foo'))
+    end
+
+    it 'stores the comment above a class or module' do
+      assert_equal('The foo.', documentation_of("# The foo.\nmodule Foo\nend\n", 'Foo'))
+      assert_equal('The bar.', documentation_of("# The bar.\nclass Bar\nend\n", 'Bar'))
+    end
+
+    it 'stores the comment above a method defined with a modifier' do
+      assert_equal('Does a thing.', documentation_of("class Foo\n  # Does a thing.\n  private def bar\n  end\nend\n", 'bar'))
+    end
+
+    it 'ignores a comment at the end of the line above' do
+      assert_nil(documentation_of("x = 1 # A note.\ndef bar\nend\n", 'bar'))
+    end
+
+    it 'gives a comment only to the first definition on the line below it' do
+      source = "# The foo.\nclass Foo; def bar; end; end\n"
+      assert_equal('The foo.', documentation_of(source, 'Foo'))
+      assert_nil(RubyLanguageServer::ScopeData::Scope.find_by(name: 'bar').documentation)
+    end
+  end
+
+  describe 'numbered and it block parameters' do
+    it 'parses blocks that use _1 or it' do
+      root = RubyLanguageServer::ScopeParser.new("class Foo\n  def bar\n    [1].map { _1 + 1 }\n    [2].each { it }\n  end\nend\n").root_scope
+      assert_equal('Foo#bar', root.self_and_descendants.find_by(name: 'bar')&.path)
+    end
+  end
+
+  describe 'empty blocks' do
+    it 'stores a block only if it, or something inside it, has variables' do
+      RubyLanguageServer::ScopeParser.new("items.each do |item|\nend\nitems.each do\n  puts 1\nend\nitems.each do\n  [1].each { |x| }\nend\n")
+      blocks = RubyLanguageServer::ScopeData::Scope.where(class_type: RubyLanguageServer::ScopeData::Base::TYPE_BLOCK).order(:top_line)
+      assert_equal([[1, 2], [6, 8], [7, 7]], blocks.map { |block| [block.top_line, block.bottom_line] })
+      assert_equal(blocks.second.id, blocks.third.parent_id)
+    end
+  end
+
+  describe 'gem files' do
+    let(:source) do
+      <<~RUBY
+        module Lib
+          LIMIT = 3
+
+          included do
+            def from_block
+            end
+          end
+
+          def run(arg)
+            local = 1
+            @ivar = 2
+            [1].each { |x| y = x }
+          end
+        end
+      RUBY
+    end
+
+    it 'keeps classes, modules, methods and constants, and no blocks or locals' do
+      root = RubyLanguageServer::ScopeParser.new(source, library: true).root_scope
+      scopes = root.self_and_descendants.filter_map(&:path)
+      assert_equal(%w[Lib Lib#from_block Lib#run], scopes.sort)
+      assert_equal(['LIMIT'], RubyLanguageServer::ScopeData::Variable.pluck(:name))
+    end
+
+    it 'keeps everything for a project file' do
+      RubyLanguageServer::ScopeParser.new(source)
+      assert_includes(RubyLanguageServer::ScopeData::Variable.pluck(:name), 'local')
+      assert(RubyLanguageServer::ScopeData::Scope.exists?(class_type: RubyLanguageServer::ScopeData::Base::TYPE_BLOCK))
+    end
+  end
+
+  describe 'a parse that fails' do
+    it 'stores nothing from it and logs one short line' do
+      processor_class = RubyLanguageServer::PrismProcessor
+      processor_class.alias_method(:original_store!, :store!)
+      processor_class.define_method(:store!) { raise 'boom' }
+      RubyLanguageServer::ScopeParser.new("class Foo\n  def bar\n  end\nend\n")
+      assert_equal(['root'], RubyLanguageServer::ScopeData::Scope.pluck(:class_type))
+    ensure
+      processor_class.alias_method(:store!, :original_store!)
     end
   end
 end

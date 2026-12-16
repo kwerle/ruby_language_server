@@ -1,5 +1,21 @@
 # Changelog
 
+#### 0.9.11 Tue Dec 15 22:07:10 PST 2026
+
+* Hover for methods in your project shows default values (count = 1, size: :medium) and every kind of parameter, including ones after a splat, anonymous *, ** and &, ..., and destructuring. It also shows the comment directly above a method, class or module
+* Completion and hover know the project's gems. In the background, after the project and Ruby core, the server reads Gemfile.lock and indexes each gem's lib files, using the copy in vendor/bundle if there is one and otherwise downloading the .gem from its source (nothing is installed or run). Hover says which gem a definition comes from. Go-to-definition doesn't offer gem code, because those files are inside the container. Set RUBY_LANGUAGE_SERVER_GEM_INDEX=false to skip it. Git and path gems are skipped
+* Indexing is several times faster: each file's classes, methods and variables are written in a few batched inserts, and a re-parse deletes the old ones in one statement. The background scan runs at a lower priority
+* Files with blocks that use numbered parameters (_1) or it are indexed again. They used to fail to parse
+* Empty blocks no longer get a scope of their own
+* Go-to-definition finds your project's methods again when a core or gem superclass (StandardError, a gem's base class) defines the same name
+* Hover shows your project's version of a method in a class it reopens, like String, before the core one
+* Class and module completion always considers your project's classes, which Ruby core and gem names used to crowd out
+* When the receiver's type is unknown and several classes define the method (x.upcase), hover lists each one's signature instead of picking one
+* Completion no longer inserts optional keyword arguments or anonymous parameters into the snippet, and attr_writer methods take a value parameter
+* Hover shows the comment above a method defined with a modifier, like private def foo
+* The server works with prism 2 as well as prism 1
+* Diagnostics are always sent as an empty array, as LSP requires. They used to be true or null
+
 #### 0.9.10 Tue Nov 24 23:52:32 PST 2026
 
 * Completion and hover know Ruby's core classes and modules (String, Array, Hash, Kernel, ...), with signatures and documentation from the RBS core signatures. The project's own definitions come first. Go-to-definition doesn't offer core methods yet, because their files are inside the container. Set RUBY_LANGUAGE_SERVER_CORE_INDEX=false to skip them
