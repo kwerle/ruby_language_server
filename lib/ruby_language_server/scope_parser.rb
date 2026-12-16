@@ -77,7 +77,8 @@ module RubyLanguageServer
 
     # library: the file is from a gem (GemIndex). Only its classes, modules, methods and
     # constants are kept: its local variables and blocks never matter outside it.
-    def initialize(lines = 1, code_file_id: nil, library: false)
+    # comments: the file's comments (Prism::ParseResult#comments), for documentation.
+    def initialize(lines = 1, code_file_id: nil, library: false, comments: [])
       @lines = lines
       @code_file_id = code_file_id
       @library = library
@@ -87,6 +88,8 @@ module RubyLanguageServer
       @pending_scopes = []
       @pending_variables = []
       @variable_names = {}.compare_by_identity
+      # The # comments that have a line to themselves, by line number.
+      @comments_by_line = comments.grep(Prism::InlineComment).reject(&:trailing?).to_h { |comment| [comment.location.start_line, comment] }
     end
 
     def root_scope
@@ -389,17 +392,13 @@ module RubyLanguageServer
     end
 
     # The # comment lines directly above node, without their leading "# ", or nil.
-    # Needs ParseResult#attach_comments!. A blank line ends the block, and magic
-    # comments and rubocop directives are left out.
+    # A blank line ends the block, and magic comments and rubocop directives are left out.
+    # A block is used once, so in class Foo; def bar; end; end it documents only Foo.
     def documentation_for(node)
-      comments = node.location.leading_comments.grep(Prism::InlineComment)
       block = []
-      expected_line = node.location.start_line - 1
-      comments.reverse_each do |comment|
-        break unless comment.location.start_line == expected_line
-
+      line_number = node.location.start_line
+      while (comment = @comments_by_line.delete(line_number -= 1))
         block.unshift(comment)
-        expected_line -= 1
       end
       text = block.map(&:slice).grep_v(MAGIC_COMMENT).map { |line| line.sub(/\A#\s?/, '') }
       text.join("\n").strip.presence
@@ -634,8 +633,7 @@ module RubyLanguageServer
       # A savepoint, so a failed parse leaves nothing behind in the caller's transaction.
       ScopeData::Scope.transaction(requires_new: true) do
         result = Prism.parse(text)
-        result.attach_comments!
-        processor = PrismProcessor.new(line_count, code_file_id:, library:)
+        processor = PrismProcessor.new(line_count, code_file_id:, library:, comments: result.comments)
         processor.root_scope # Initialize root scope
         result.value.accept(processor)
         processor.store!

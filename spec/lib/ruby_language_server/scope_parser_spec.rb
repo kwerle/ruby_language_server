@@ -417,6 +417,20 @@ describe RubyLanguageServer::ScopeParser do
       assert_equal('The foo.', documentation_of("# The foo.\nmodule Foo\nend\n", 'Foo'))
       assert_equal('The bar.', documentation_of("# The bar.\nclass Bar\nend\n", 'Bar'))
     end
+
+    it 'stores the comment above a method defined with a modifier' do
+      assert_equal('Does a thing.', documentation_of("class Foo\n  # Does a thing.\n  private def bar\n  end\nend\n", 'bar'))
+    end
+
+    it 'ignores a comment at the end of the line above' do
+      assert_nil(documentation_of("x = 1 # A note.\ndef bar\nend\n", 'bar'))
+    end
+
+    it 'gives a comment only to the first definition on the line below it' do
+      source = "# The foo.\nclass Foo; def bar; end; end\n"
+      assert_equal('The foo.', documentation_of(source, 'Foo'))
+      assert_nil(RubyLanguageServer::ScopeData::Scope.find_by(name: 'bar').documentation)
+    end
   end
 
   describe 'numbered and it block parameters' do
