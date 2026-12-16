@@ -12,6 +12,7 @@
 * Class and module completion always considers your project's classes, which Ruby core and gem names used to crowd out
 * When the receiver's type is unknown and several classes define the method (x.upcase), hover lists each one's signature instead of picking one
 * Completion no longer inserts optional keyword arguments or anonymous parameters into the snippet, and attr_writer methods take a value parameter
+* The gem is published to RubyGems with each release, by the release workflow
 
 #### 0.9.10 Tue Nov 24 23:52:32 PST 2026
 

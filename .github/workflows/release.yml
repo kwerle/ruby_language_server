@@ -1,9 +1,11 @@
 name: Release
 
-# Publishes kwerle/ruby_language_server:latest and :<version>. The VS Code client runs
-# :latest on every start, so this workflow is the only way those tags get pushed.
-# It runs only for v* tags on master, and the Docker Hub token lives in the `release`
-# environment, which only v* tags can use.
+# Publishes kwerle/ruby_language_server:latest and :<version>, and the gem to RubyGems.
+# The VS Code client runs :latest on every start, so this workflow is the only way those
+# tags get pushed. It runs only for v* tags on master, and the Docker Hub token lives in
+# the `release` environment, which only v* tags can use. The gem is pushed with RubyGems
+# trusted publishing (OIDC), so there is no RubyGems key: rubygems.org trusts this
+# workflow file in the `release` environment.
 
 on:
   push:
@@ -84,3 +86,47 @@ jobs:
           tag_name: ${{ github.ref_name }}
           name: ${{ github.ref_name }}
           generate_release_notes: true
+
+  # A separate job, so a failed gem push doesn't hold up the GitHub release and can be
+  # retried ("Re-run failed jobs") without rebuilding the image.
+  gem:
+    needs: release # which also checks the tag against version.rb and master
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      contents: read
+      id-token: write # RubyGems trusted publishing
+
+    steps:
+      # First, so a version pushed by hand (`make gem_release`) passes without credentials.
+      - name: Check whether RubyGems already has this version
+        id: check
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          if curl -sfo /dev/null "https://rubygems.org/api/v2/rubygems/ruby_language_server/versions/${VERSION}.json"; then
+            echo "ruby_language_server ${VERSION} is already on RubyGems"
+            echo "published=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Checkout repo
+        if: steps.check.outputs.published != 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Ruby
+        if: steps.check.outputs.published != 'true'
+        uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973 # v1.349.0
+        with:
+          ruby-version: '4.0'
+
+      - name: Get RubyGems credentials (trusted publishing)
+        if: steps.check.outputs.published != 'true'
+        uses: rubygems/configure-rubygems-credentials@c6ca7f4bac0e29c9bde8eeae0a0a986b27efa05f # v2.2.0
+
+      - name: Build and push the gem
+        if: steps.check.outputs.published != 'true'
+        run: |
+          gem build ruby_language_server.gemspec
+          gem push "ruby_language_server-${VERSION}.gem"
