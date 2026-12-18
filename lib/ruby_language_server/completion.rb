@@ -146,7 +146,7 @@ module RubyLanguageServer
         context_scopes = RubyLanguageServer::ScopeData::Scope.where(name: context_word)
         RubyLanguageServer.logger.debug("context_scopes: #{context_scopes.to_json}")
         # scope_completions(context.last, Array(context_scopes) + scopes.includes(:variables))
-        (scope_completions(context.last, Array(context_scopes)).to_a + scope_completions(context.last, scopes.includes(:variables)).to_a).uniq.to_h
+        (scope_completions(context.last, Array(context_scopes), class_methods: true).to_a + scope_completions(context.last, scopes.includes(:variables)).to_a).uniq.to_h
       end
 
       def module_completions(word)
@@ -162,12 +162,22 @@ module RubyLanguageServer
         good_words.to_h { |w| [w.name, {depth: w.depth, type: w.class_type}] }
       end
 
-      def scope_completions(word, scopes)
+      # class_methods: also offer the class methods that included modules' ClassMethods
+      # give (after Foo.).
+      # Members inherited from superclasses and included modules are candidates too, and
+      # with class_methods, those of included modules' ClassMethods.
+      def inherited_scope_ids(scopes, class_methods:)
+        ancestors = scopes.select(&:class_or_module_scope?).flat_map(&:ancestor_scopes).uniq
+        ids = ancestors.map(&:id)
+        ids += RubyLanguageServer::ScopeData::Scope.class_methods_scopes_for(ancestors.select(&:module_scope?)).values.flatten.map(&:id) if class_methods
+        ids
+      end
+
+      def scope_completions(word, scopes, class_methods: false)
         return module_completions(word) if word.match?(/\A[A-Z][a-z]/)
 
         scope_ids = scopes.map(&:id)
-        # Members inherited from superclasses are candidates too.
-        inherited_ids = scopes.select(&:class_scope?).flat_map(&:ancestor_class_scopes).map(&:id)
+        inherited_ids = inherited_scope_ids(scopes, class_methods:)
         word_scopes = scopes.to_a + RubyLanguageServer::ScopeData::Scope.where(parent_id: scope_ids).closest_to(word).limit(5)
         word_scopes += RubyLanguageServer::ScopeData::Scope.where(parent_id: inherited_ids).closest_to(word).limit(5) if inherited_ids.any?
         scope_words = word_scopes.select(&:named_scope?).sort_by(&:depth).map { |scope| [scope.name, scope] }
