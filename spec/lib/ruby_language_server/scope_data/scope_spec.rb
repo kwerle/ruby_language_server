@@ -110,4 +110,53 @@ describe RubyLanguageServer::ScopeData::Scope do
       assert_equal(%w[Shared Shared#here], here_scopes.root_scope.descendants.pluck(:path).sort)
     end
   end
+
+  describe '#ancestor_scopes' do
+    def scope_at(path)
+      RubyLanguageServer::ScopeData::Scope.find_by(path:)
+    end
+
+    it 'lists included modules, the last first, before the superclass and its modules' do
+      RubyLanguageServer::ScopeParser.new(<<~RUBY)
+        module First; end
+        module Second
+          include Nested
+        end
+        module Nested; end
+        module BaseMixin; end
+        class Base
+          include BaseMixin
+        end
+        class Child < Base
+          include First
+          include Second
+        end
+      RUBY
+      assert_equal(%w[Second Nested First Base BaseMixin], scope_at('Child').ancestor_scopes.map(&:path))
+    end
+
+    it 'looks an included name up from inside the class outward' do
+      RubyLanguageServer::ScopeParser.new(<<~RUBY)
+        module Helpers; end
+        module App
+          module Helpers; end
+          class Widget
+            include Helpers
+          end
+        end
+        module Other
+          class Widget
+            include Helpers
+          end
+        end
+      RUBY
+      assert_equal(['App::Helpers'], scope_at('App::Widget').ancestor_scopes.map(&:path))
+      assert_equal(['Helpers'], scope_at('Other::Widget').ancestor_scopes.map(&:path))
+    end
+
+    it 'ends at a cycle' do
+      RubyLanguageServer::ScopeParser.new("module A\n  include B\nend\nmodule B\n  include A\nend\n")
+      assert_equal(['B'], scope_at('A').ancestor_scopes.map(&:path))
+    end
+  end
 end

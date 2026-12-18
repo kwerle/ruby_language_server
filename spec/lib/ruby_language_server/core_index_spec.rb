@@ -60,7 +60,7 @@ describe RubyLanguageServer::CoreIndex do
     integer = scope_class.find_by(path: 'Integer')
 
     assert_equal 'Numeric', integer.superclass_name
-    assert_equal ['Numeric'], integer.ancestor_class_scopes.map(&:path)
+    assert_equal ['Numeric'], integer.ancestor_scopes.map(&:path)
   end
 
   it 'stores nested classes by their full path' do

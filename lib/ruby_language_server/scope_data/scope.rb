@@ -26,6 +26,7 @@ module RubyLanguageServer
       # attr_accessor :constants       # constants declared in this scope
       # attr_accessor :name            # method
       # attr_accessor :superclass_name # superclass name
+      # attr_accessor :included_modules # names from include and prepend, an array or nil
 
       def self.build(parent = nil, type = TYPE_ROOT, name = '', top_line = 1, column = 1, bottom_line = nil) # rubocop:disable Metrics/ParameterLists
         full_name = [parent&.full_name, name].compact.join(JoinHash[type])
@@ -67,36 +68,86 @@ module RubyLanguageServer
         same_file.where((["path LIKE ? ESCAPE '\\'"] * patterns.length).join(' OR '), *patterns)
       end
 
-      # The scopes of this class's superclass, one per file that defines it, or [].
-      # superclass_name was qualified with the enclosing namespace when parsed
-      # (Foo::Bar for `class Nar < Bar` inside Foo), so if that path doesn't exist, drop
-      # leading namespaces until one does, the way Ruby falls back to outer constants.
-      def superclass_scopes
-        return [] if superclass_name.blank?
+      # The modules and classes whose methods this one has, in about the order Ruby looks
+      # them up: included modules, the last one first, each followed by its own ancestors,
+      # then the superclass and its ancestors. Prepended modules are treated as included.
+      # Each scope is listed once, so a cycle ends, and the walk stops max_depth levels deep.
+      # A class or module defined in several files has one scope per file, and each is listed.
+      def ancestor_scopes(max_depth: 20)
+        ancestors = []
+        append_ancestors(self, ancestor_edges(max_depth), Set[id], ancestors)
+        ancestors
+      end
+
+      # What this scope's include, prepend and superclass names may refer to, in lookup
+      # order: [paths to try, first match wins; class_type] for each.
+      # Inside Foo::Bar, an included Helpers is Foo::Bar::Helpers, Foo::Helpers or Helpers.
+      # superclass_name was qualified with the enclosing namespace when parsed (Foo::Bar for
+      # `class Nar < Bar` inside Foo), so its leading namespaces are dropped one at a time.
+      def ancestor_references
+        namespace = path.to_s.split('::')
+        references = Array(included_modules).reverse.map do |name|
+          [namespace.length.downto(0).map { |length| [*namespace.first(length), name].join('::') }, TYPE_MODULE]
+        end
+        return references if superclass_name.blank?
 
         parts = superclass_name.split('::')
-        parts.each_index do |index|
-          scopes = Scope.where(path: parts[index..].join('::'), class_type: TYPE_CLASS).where.not(id:).to_a
-          return scopes if scopes.any?
+        references << [parts.each_index.map { |index| parts[index..].join('::') }, TYPE_CLASS]
+      end
+
+      # Where to look for this class or module's inherited methods: [scope, class_method
+      # value to match] pairs, in ancestor_scopes order, for class_method_filter (true for
+      # class methods, false for instance methods, nil for either). A superclass's methods are
+      # inherited as they are. An included module gives its instance methods, and its
+      # ClassMethods module's instance methods as class methods; the module's own def self.
+      # methods aren't inherited.
+      def ancestor_lookups(class_method_filter)
+        return [] unless class_or_module_scope?
+
+        ancestors = ancestor_scopes
+        class_methods = class_method_filter == false ? {} : Scope.class_methods_scopes_for(ancestors.select(&:module_scope?))
+        ancestors.flat_map do |ancestor|
+          next [[ancestor, class_method_filter]] if ancestor.class_scope?
+
+          lookups = []
+          lookups << [ancestor, false] unless class_method_filter == true
+          lookups + class_methods.fetch(ancestor.id, []).map { |class_methods_scope| [class_methods_scope, false] }
+        end
+      end
+
+      # The children named name of this scope or, if it has none, of the first of its
+      # ancestor_lookups that has any, with one query for all of them.
+      def own_or_inherited_children_named(name, class_method_filter)
+        lookups = [[self, class_method_filter], *ancestor_lookups(class_method_filter)]
+        children = Scope.where(parent_id: lookups.map { |scope, _filter| scope.id }.uniq, name:).group_by(&:parent_id)
+        lookups.each do |scope, filter|
+          matches = children.fetch(scope.id, [])
+          matches = matches.select { |child| child.class_method == filter } unless filter.nil?
+          return matches if matches.any?
         end
         []
       end
 
-      # Superclass scopes, nearest first, stopping at a cycle or after max_depth classes.
-      def ancestor_class_scopes(max_depth: 20)
-        ancestors = []
-        frontier = [self]
-        max_depth.times do
-          frontier = frontier.flat_map(&:superclass_scopes).uniq - ancestors - [self]
-          break if frontier.empty?
+      # { module id => its ClassMethods module scopes }, in one query. Rails concerns (and the
+      # older base.extend(ClassMethods) idiom) make a module's ClassMethods the class
+      # methods of the class that includes it. class_methods do ... end is parsed as one too.
+      def self.class_methods_scopes_for(modules)
+        return {} if modules.empty?
 
-          ancestors.concat(frontier)
-        end
-        ancestors
+        found = where(path: modules.map { |scope| "#{scope.path}::ClassMethods" }, class_type: TYPE_MODULE).group_by(&:path)
+        modules.to_h { |scope| [scope.id, found.fetch("#{scope.path}::ClassMethods", [])] }
       end
 
       def class_scope?
         class_type == TYPE_CLASS
+      end
+
+      def module_scope?
+        class_type == TYPE_MODULE
+      end
+
+      def class_or_module_scope?
+        class_scope? || module_scope?
       end
 
       def root_scope?
@@ -122,6 +173,40 @@ module RubyLanguageServer
       end
 
       private
+
+      # { scope id => the scopes its references resolve to (see ancestor_references) }, for
+      # this scope and its ancestors up to max_depth levels, with one query per level.
+      def ancestor_edges(max_depth)
+        edges = {}
+        frontier = [self]
+        max_depth.times do
+          break if frontier.empty?
+
+          references = frontier.to_h { |scope| [scope, scope.ancestor_references] }
+          paths = references.values.flatten(1).flat_map(&:first).uniq
+          found = paths.empty? ? {} : Scope.where(path: paths, class_type: [TYPE_CLASS, TYPE_MODULE]).group_by { |scope| [scope.path, scope.class_type] }
+          references.each { |scope, scope_references| edges[scope.id] = resolve_references(scope, scope_references, found) }
+          frontier = references.keys.flat_map { |scope| edges[scope.id] }.uniq.reject { |scope| edges.key?(scope.id) }
+        end
+        edges
+      end
+
+      # Each reference's scopes: those at its first path that has any.
+      def resolve_references(scope, references, found)
+        references.flat_map do |paths, class_type|
+          paths.lazy.map { |path| found.fetch([path, class_type], []).reject { |match| match.id == scope.id } }.find(&:any?) || []
+        end.uniq
+      end
+
+      # Appends scope's ancestors to ancestors depth first, skipping any already in seen.
+      def append_ancestors(scope, edges, seen, ancestors)
+        edges.fetch(scope.id, []).each do |ancestor|
+          next unless seen.add?(ancestor.id)
+
+          ancestors << ancestor
+          append_ancestors(ancestor, edges, seen, ancestors)
+        end
+      end
 
       def scope_parts
         path&.split(/#{JoinHash.values.reject(&:blank?).uniq.join('|')}/)

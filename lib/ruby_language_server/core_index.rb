@@ -118,7 +118,7 @@ module RubyLanguageServer
       end
 
       # Qualified with the namespace the way the parser does it (see PendingScope#assign_superclass_name),
-      # so Scope#superclass_scopes falls back to outer namespaces.
+      # so Scope#ancestor_references falls back to outer namespaces.
       def superclass_name(declarations, namespace)
         super_class = declarations.filter_map { |declaration| declaration.try(:super_class) }.first
         return nil if super_class.nil?

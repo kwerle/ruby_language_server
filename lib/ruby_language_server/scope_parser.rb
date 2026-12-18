@@ -13,7 +13,7 @@ module RubyLanguageServer
     # id is given just before storing. parent is another PendingScope, or the file's
     # stored root Scope.
     attr_accessor :id, :superclass_name, :parameters, :class_method, :documentation
-    attr_reader :parent, :class_type, :name, :path, :top_line, :bottom_line, :column
+    attr_reader :parent, :class_type, :name, :path, :top_line, :bottom_line, :column, :included_modules
 
     def initialize(parent:, class_type:, name:, top_line:, bottom_line:, column:) # rubocop:disable Metrics/ParameterLists
       @parent = parent
@@ -24,6 +24,7 @@ module RubyLanguageServer
       @bottom_line = bottom_line
       @column = column
       @class_method = false
+      @included_modules = []
     end
 
     def full_name
@@ -43,16 +44,22 @@ module RubyLanguageServer
     end
 
     # The superclass as written, qualified with the enclosing namespace unless it starts
-    # with :: (see Scope#superclass_scopes).
+    # with :: (see Scope#ancestor_references).
     def assign_superclass_name(partial)
       self.superclass_name = partial.start_with?('::') ? partial.delete_prefix('::') : [parent&.full_name, partial].compact.join(ScopeData::Base::JoinHash[class_type])
+    end
+
+    # A module named by include or prepend in this class or module's body, as written. It's
+    # looked up from inside this scope (see Scope#ancestor_references).
+    def add_included_module(name)
+      @included_modules << name
     end
 
     # The scopes table row. Every row has the same keys, as insert_all needs.
     def row(code_file_id)
       {
         id:, parent_id: parent.id, code_file_id:, class_type:, name:, path:, top_line:, bottom_line:, column:,
-        superclass_name:, parameters:, class_method:, documentation:
+        superclass_name:, parameters:, class_method:, documentation:, included_modules: included_modules.presence
       }
     end
   end
@@ -85,6 +92,8 @@ module RubyLanguageServer
       @root_scope = nil
       @current_scope = nil
       @block_names = {}
+      # Blocks whose contents belong to the enclosing scope, by object_id (see RailsCommands).
+      @flattened_blocks = Set.new
       @pending_scopes = []
       @pending_variables = []
       @variable_names = {}.compare_by_identity
@@ -186,10 +195,11 @@ module RubyLanguageServer
     end
 
     # Visit block nodes. A gem's blocks get no scope: methods defined in them (included do
-    # ... end) belong to the enclosing class or module.
+    # ... end) belong to the enclosing class or module. Neither do the blocks a command
+    # flattens (flatten_command_block).
     def visit_block_node(node)
       name = @block_names.delete(node.object_id)
-      return super if @library
+      return super if @flattened_blocks.delete?(node.object_id) || @library
 
       line = node.location.start_line
       end_line = node.location.end_line
@@ -508,6 +518,15 @@ module RubyLanguageServer
 
     def command_column(node)
       column_of(node.location)
+    end
+
+    # The command's block, if it takes no parameters, gets no scope of its own: what's
+    # defined in it belongs to the current scope. Returns false if there's no such block.
+    def flatten_command_block
+      return false if @current_block_node.nil? || @current_block_node.parameters
+
+      @flattened_blocks << @current_block_node.object_id
+      true
     end
 
     # The last line of the command's block, or its own line if it has none.

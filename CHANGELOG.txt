@@ -1,5 +1,9 @@
 # Changelog
 
+#### Unreleased
+
+* Completion, go-to-definition and hover find methods from the modules a class or module includes or prepends, as they do for superclasses. Rails concerns work too: what an included do block defines, and class methods from class_methods do or a ClassMethods module
+
 #### 0.9.11 Tue Dec 15 22:07:10 PST 2026
 
 * Hover for methods in your project shows default values (count = 1, size: :medium) and every kind of parameter, including ones after a splat, anonymous *, ** and &, ..., and destructuring. It also shows the comment directly above a method, class or module

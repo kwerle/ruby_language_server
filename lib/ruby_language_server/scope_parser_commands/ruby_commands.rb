@@ -20,7 +20,23 @@ module RubyLanguageServer
         ruby_command_add_attr(node, reader: false, writer: true)
       end
 
+      # include Foo and prepend Foo make Foo's methods the class or module's (see
+      # Scope#ancestor_scopes). At the top level or in a method or block they're ignored.
+      def on_include_command(node)
+        ruby_command_include(node)
+      end
+
+      def on_prepend_command(node)
+        ruby_command_include(node)
+      end
+
       private
+
+      def ruby_command_include(node)
+        return unless type_is_class_or_module(@current_scope&.class_type)
+
+        command_arguments(node).grep(/\A(::)?[A-Z]/).each { |name| @current_scope.add_included_module(name) }
+      end
 
       def ruby_command_add_attr(node, reader:, writer:)
         line = command_line(node)
