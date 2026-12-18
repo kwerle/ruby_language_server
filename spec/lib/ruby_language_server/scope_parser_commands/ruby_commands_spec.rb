@@ -67,4 +67,44 @@ describe RubyLanguageServer::ScopeParserCommands::RubyCommands do
       assert_equal([{'name' => 'value', 'type' => 'required'}], writer.parsed_parameters)
     end
   end
+
+  describe 'include and prepend' do
+    def included_modules(source, path)
+      RubyLanguageServer::ScopeParser.new(source)
+      RubyLanguageServer::ScopeData::Scope.find_by(path:).included_modules
+    end
+
+    it 'records the modules a class includes and prepends, in order, as written' do
+      source = <<~RUBY
+        module App
+          class Bar
+            include Comparable, Helpers::Formatting
+            prepend Logging
+          end
+        end
+      RUBY
+      assert_equal(%w[Comparable Helpers::Formatting Logging], included_modules(source, 'App::Bar'))
+    end
+
+    it 'records includes in a module' do
+      assert_equal(['Other'], included_modules("module Mixin\n  include Other\nend\n", 'Mixin'))
+    end
+
+    it 'ignores include at the top level, in a method, or with a receiver' do
+      source = <<~RUBY
+        include TopLevel
+
+        class Bar
+          def baz
+            include InMethod
+          end
+          list.include(Receiver)
+          include :not_a_module
+        end
+      RUBY
+      RubyLanguageServer::ScopeParser.new(source)
+      assert_nil(RubyLanguageServer::ScopeData::Scope.find_by(path: 'Bar').included_modules)
+      assert_empty(RubyLanguageServer::ScopeData::Scope.where.not(included_modules: nil))
+    end
+  end
 end

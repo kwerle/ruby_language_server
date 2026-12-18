@@ -695,6 +695,147 @@ describe RubyLanguageServer::ProjectManager do
       end
     end
 
+    describe 'included module lookup' do
+      before(:each) do
+        project_manager.update_document_content('foo_uri', <<~CODE_FILE)
+          module Foo
+            def foo_method
+            end
+          end
+        CODE_FILE
+        project_manager.update_document_content('bar_uri', <<~CODE_FILE)
+          class Bar
+            include Foo
+
+            def bar_method
+              foo
+              foo_method
+            end
+          end
+
+          class Sub < Bar
+            def run
+              foo_method
+            end
+          end
+        CODE_FILE
+        project_manager.update_document_content('unrelated_uri', <<~CODE_FILE)
+          class Unrelated
+            def foo_method
+            end
+          end
+        CODE_FILE
+        %w[foo_uri bar_uri unrelated_uri].each { |uri| project_manager.tags_for_uri(uri) }
+      end
+
+      def locations(results)
+        results.map { |r| [r[:uri], r[:range][:start][:line]] }
+      end
+
+      it 'completes methods from an included module' do
+        # The end of "foo" in Bar#bar_method, as in the issue
+        completions = project_manager.completion_at('bar_uri', OpenStruct.new(line: 4, character: 7))
+
+        assert_includes(completions[:items].map { |item| item[:label] }, 'foo_method')
+      end
+
+      it 'finds a method from an included module' do
+        results = project_manager.possible_definitions('bar_uri', OpenStruct.new(line: 5, character: 8))
+
+        assert_equal([['foo_uri', 1]], locations(results))
+      end
+
+      it 'finds a method from a module the superclass includes' do
+        results = project_manager.possible_definitions('bar_uri', OpenStruct.new(line: 11, character: 8))
+
+        assert_equal([['foo_uri', 1]], locations(results))
+      end
+
+      it 'finds a project method when an included gem module defines the name too' do
+        project_manager.index_file('file:///data/gems/jobs-1.0.0/lib/jobs.rb', "module GemMixin\n  def perform_later\n  end\nend\n", gem_name: 'jobs', gem_version: '1.0.0')
+        project_manager.update_document_content('job_uri', "class MyJob\n  include GemMixin\n  def run\n    perform_later\n  end\nend\n")
+        project_manager.update_document_content('other_job_uri', "class Queue\n  def perform_later\n  end\nend\n")
+        %w[job_uri other_job_uri].each { |uri| project_manager.tags_for_uri(uri) }
+        results = project_manager.possible_definitions('job_uri', OpenStruct.new(line: 3, character: 6))
+
+        assert_equal([['other_job_uri', 1]], locations(results))
+      end
+
+      describe 'Rails concerns' do
+        before(:each) do
+          project_manager.update_document_content('concern_uri', <<~CODE_FILE)
+            module Commentable
+              extend ActiveSupport::Concern
+
+              included do
+                has_many :comments
+
+                def comment_count
+                end
+              end
+
+              class_methods do
+                def most_commented
+                end
+              end
+
+              module ClassMethods
+                def recent
+                end
+              end
+            end
+          CODE_FILE
+          project_manager.update_document_content('post_uri', <<~CODE_FILE)
+            class Post
+              include Commentable
+
+              def show
+                comments
+                comment_count
+              end
+            end
+
+            Post.most_commented
+            Post.recent
+            Post.mo
+          CODE_FILE
+          project_manager.update_document_content('unrelated_concern_uri', <<~CODE_FILE)
+            class UnrelatedModel
+              has_many :comments
+
+              def comment_count
+              end
+
+              def self.most_commented
+              end
+
+              def self.recent
+              end
+            end
+          CODE_FILE
+          %w[concern_uri post_uri unrelated_concern_uri].each { |uri| project_manager.tags_for_uri(uri) }
+        end
+
+        it 'finds an association and a method from the included block' do
+          assert_equal([['concern_uri', 4]], locations(project_manager.possible_definitions('post_uri', OpenStruct.new(line: 4, character: 6))))
+          assert_equal([['concern_uri', 6]], locations(project_manager.possible_definitions('post_uri', OpenStruct.new(line: 5, character: 6))))
+        end
+
+        it 'finds class methods from class_methods do and from ClassMethods' do
+          assert_equal([['concern_uri', 11]], locations(project_manager.possible_definitions('post_uri', OpenStruct.new(line: 9, character: 7))))
+          assert_equal([['concern_uri', 16]], locations(project_manager.possible_definitions('post_uri', OpenStruct.new(line: 10, character: 7))))
+        end
+
+        it 'completes from the included block and the class methods' do
+          instance = project_manager.completion_at('post_uri', OpenStruct.new(line: 5, character: 9))
+          assert_includes(instance[:items].map { |item| item[:label] }, 'comment_count')
+
+          class_methods = project_manager.completion_at('post_uri', OpenStruct.new(line: 11, character: 7))
+          assert_includes(class_methods[:items].map { |item| item[:label] }, 'most_commented')
+        end
+      end
+    end
+
     describe 'parameter vs method name resolution' do
       let(:file_with_param_shadowing) do
         <<~CODE_FILE

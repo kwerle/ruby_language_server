@@ -22,10 +22,13 @@ module Schema
           t.boolean :class_method, default: false # true for class methods (def self.method)
           t.text    :signature       # RBS overloads, one per line (core scopes only)
           t.text    :documentation   # rdoc text (core), or the comment above the definition
+          # The names from include and prepend in a class or module, in source order (an array)
+          t.json    :included_modules
         end
 
         add_index :scopes, :name
         add_index :scopes, :path
+        add_index :scopes, :parent_id
         add_index :scopes, :code_file
 
         create_table :variables, force: true do |t|

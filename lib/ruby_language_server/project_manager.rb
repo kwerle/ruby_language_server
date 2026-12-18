@@ -409,13 +409,10 @@ module RubyLanguageServer
           next
         end
 
-        # Check child scopes (classes/modules/methods) with this name, then, for a class,
-        # its superclasses' before moving out to the enclosing scope, as Ruby does.
-        [current, *(current.class_scope? ? current.ancestor_class_scopes : [])].each do |scope|
-          child_scopes = scope.children.where(name: name)
-          child_scopes = child_scopes.where(class_method: class_method_filter) unless class_method_filter.nil?
-          return with_files_first(child_scopes) if child_scopes.any?
-        end
+        # Check child scopes (classes/modules/methods) with this name, then, for a class or
+        # module, its ancestors' before moving out to the enclosing scope, as Ruby does.
+        child_scopes = current.own_or_inherited_children_named(name, class_method_filter)
+        return with_files_first(child_scopes) if child_scopes.any?
 
         current = current.parent
       end
