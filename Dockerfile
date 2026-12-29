@@ -5,10 +5,10 @@
 #
 # The server runs as UID 1000 and writes only to /data, so it can run locked down:
 # docker run --rm -i --read-only --tmpfs /data:uid=1000,gid=1000 --mount type=bind,source="$PWD",target=/project,readonly ruby_language_server
-FROM ruby:4.0-slim
+FROM ruby:4.1-slim
 LABEL maintainer="kurt@CircleW.org"
 
-# RUN gem update bundler - Skipping as Ruby 4.0 comes with compatible bundler
+# RUN gem update bundler - Skipping as Ruby 4.1 comes with compatible bundler
 
 # Needed for byebug and some other gems
 RUN apt-get update && apt-get install -y \
