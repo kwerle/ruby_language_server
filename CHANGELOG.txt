@@ -1,6 +1,6 @@
 # Changelog
 
-#### Unreleased
+#### 0.9.13 Tue Dec 29 08:47:39 PST 2026
 
 * The Docker image now runs Ruby 4.1
 
