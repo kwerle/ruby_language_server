@@ -14,7 +14,7 @@ plugins:
   - rubocop-rake
 
 AllCops:
-  TargetRubyVersion: 4.0
+  TargetRubyVersion: 4.1
   NewCops: enable
   Exclude:
     - 'spec/fixture_files/**/*'

@@ -1,5 +1,9 @@
 # Changelog
 
+#### 0.9.13 Tue Dec 29 08:47:39 PST 2026
+
+* The Docker image now runs Ruby 4.1
+
 #### 0.9.12 Fri Dec 18 08:04:14 PST 2026
 
 * Completion, go-to-definition and hover find methods from the modules a class or module includes or prepends, as they do for superclasses. Rails concerns work too: what an included do block defines, and class methods from class_methods do or a ClassMethods module
